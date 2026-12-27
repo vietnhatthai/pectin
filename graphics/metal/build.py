@@ -258,6 +258,9 @@ def link(arch: str, webkit: Path) -> Path:
     subprocess.run([
         LD64_LLD, "-arch", arch, "-platform_version", "macos", "15.0", "15.0",
         "-fixup_chains", "-bundle", "-adhoc_codesign",
+        # Metal only looks up this class. If the C++ symbols were exported as well, dyld would merge the
+        # weak ones with those of an app that has its own LLVM, and the two versions would share data.
+        "-exported_symbol", f"_OBJC_CLASS_$_{PRINCIPAL}",
         str(obj), *hevc_objs,
         *link_libs, "-framework", "CoreFoundation",
         "-o", str(binary),

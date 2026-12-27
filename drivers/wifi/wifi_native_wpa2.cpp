@@ -249,6 +249,7 @@ bool Wpa2Supplicant::aes_key_unwrap(const uint8_t kek[16], const uint8_t *cipher
 
 void Wpa2Supplicant::reset() noexcept {
     armed_ = false;
+    have_message1_ = false;
     have_ptk_ = false;
     ptk_installed_ = false;
     have_replay_ = false;
@@ -268,8 +269,7 @@ void Wpa2Supplicant::reset() noexcept {
 bool Wpa2Supplicant::arm(const uint8_t pmk[32], const uint8_t aa[6], const uint8_t spa[6],
                          ByteView assoc_rsn, uint64_t entropy_seed) noexcept {
     reset();
-    if (!pmk || !aa || !spa || !assoc_rsn.bytes || !assoc_rsn.count || assoc_rsn.count > kRsnIeMax)
-        return false;
+    if (!pmk || !aa || !spa || assoc_rsn.count > kRsnIeMax) return false;
     copy_b(pmk_, pmk, 32);
     copy_b(aa_, aa, 6);
     copy_b(spa_, spa, 6);
@@ -294,6 +294,20 @@ bool Wpa2Supplicant::arm(const uint8_t pmk[32], const uint8_t aa[6], const uint8
     erase_secret(h2, sizeof(h2));
     armed_ = true;
     return true;
+}
+
+void Wpa2Supplicant::answer_message1(Result &out) noexcept {
+    out.reply_len = build_eapol_reply(out.reply, aa_, spa_, message1_version_, 0x010au, message1_replay_,
+                                      snonce_, assoc_rsn_, assoc_rsn_len_, kck_);
+    out.action = Action::SendM2;
+}
+
+void Wpa2Supplicant::set_assoc_rsn(ByteView assoc_rsn, Result &out) noexcept {
+    out.action = Action::None;
+    if (!armed_ || !assoc_rsn.count || assoc_rsn.count > kRsnIeMax) return;
+    copy_b(assoc_rsn_, assoc_rsn.bytes, assoc_rsn.count);
+    assoc_rsn_len_ = assoc_rsn.count;
+    if (have_message1_) answer_message1(out);
 }
 
 void Wpa2Supplicant::process_eapol(ByteView frame, Aes128DecryptFn aes_dec, Result &out) noexcept {
@@ -336,10 +350,10 @@ void Wpa2Supplicant::process_eapol(ByteView frame, Aes128DecryptFn aes_dec, Resu
         copy_b(tk_, ptk + 32, 16);
         erase_secret(ptk, sizeof(ptk));
         have_ptk_ = true;
-
-        out.reply_len = build_eapol_reply(out.reply, aa_, spa_, eapol_ver, 0x010au, replay,
-                                          snonce_, assoc_rsn_, assoc_rsn_len_, kck_);
-        out.action = Action::SendM2;
+        copy_b(message1_replay_, replay, 8);
+        message1_version_ = eapol_ver;
+        have_message1_ = true;
+        if (assoc_rsn_len_) answer_message1(out);
         return;
     }
 

@@ -205,9 +205,14 @@ void toggle_all_queues(bool enable) noexcept {
     registry.queues_enabled = enable;
 }
 
+// The symbol points at the table's header, two words before the first method.
+template <typename Method> Method inherited(unsigned slot) noexcept {
+    return reinterpret_cast<Method>((native_Station_vtable + 2)[slot]);
+}
+
 IOReturn station_enable(void *self, unsigned flags) noexcept {
     using EnableFn = IOReturn (*)(void *, unsigned);
-    const auto rc = reinterpret_cast<EnableFn>(native_Station_vtable[272])(self, flags);
+    const auto rc = inherited<EnableFn>(272)(self, flags);
     if (rc == kIOReturnSuccess) {
         toggle_all_queues(true);
         if (registry.endpoint) {
@@ -227,7 +232,7 @@ IOReturn station_enable(void *self, unsigned flags) noexcept {
 IOReturn station_disable(void *self, unsigned flags) noexcept {
     using DisableFn = IOReturn (*)(void *, unsigned);
     toggle_all_queues(false);
-    return reinterpret_cast<DisableFn>(native_Station_vtable[273])(self, flags);
+    return inherited<DisableFn>(273)(self, flags);
 }
 
 bool start_capture_stream(CoreCaptureStream *stream, CoreCapturePipe *pipe) noexcept {

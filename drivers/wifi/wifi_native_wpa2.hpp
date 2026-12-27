@@ -46,6 +46,8 @@ public:
     bool ptk_installed() const noexcept { return ptk_installed_; }
 
     void process_eapol(ByteView ethernet_frame, Aes128DecryptFn aes_dec, Result &out) noexcept;
+    // Without an element in arm(), message 1 waits for this one, from the association request that went out.
+    void set_assoc_rsn(ByteView assoc_rsn, Result &out) noexcept;
 
     // Crypto primitives exposed for host self-testing.
     static void sha1(const uint8_t *data, size_t len, uint8_t out[20]) noexcept;
@@ -57,7 +59,10 @@ public:
                                uint8_t *plain, size_t &plain_len, Aes128DecryptFn aes_dec) noexcept;
 
 private:
+    void answer_message1(Result &out) noexcept;
+
     bool armed_ = false;
+    bool have_message1_ = false;
     bool have_ptk_ = false;
     bool ptk_installed_ = false;
     bool have_replay_ = false;
@@ -69,6 +74,8 @@ private:
     uint8_t kck_[16]{};
     uint8_t kek_[16]{};
     uint8_t tk_[16]{};
+    uint8_t message1_replay_[8]{};
+    uint8_t message1_version_ = 0;
     uint8_t last_replay_[8]{};
     uint8_t assoc_rsn_[kRsnIeMax]{};
     size_t assoc_rsn_len_ = 0;

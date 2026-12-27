@@ -15,6 +15,8 @@ run native_wcl drivers/wifi/wifi_native_{wcl_scan,wcl_join,scan_events}.cpp
 "$out/native_wcl"
 run native_skywalk drivers/wifi/wifi_native_skywalk.cpp
 "$out/native_skywalk"
+run native_wpa2 drivers/wifi/wifi_native_wpa2.cpp
+"$out/native_wpa2"
 run link drivers/wifi/cyw43455_link.cpp -iquote tests/wifi/host
 "$out/link"
 run sdio_link drivers/wifi/sdio_bcm2712.cpp -iquote tests/wifi/host

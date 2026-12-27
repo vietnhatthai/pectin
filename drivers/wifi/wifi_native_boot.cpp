@@ -193,6 +193,46 @@ void flush_pending_eapol(NativeStation &station) noexcept {
     erase_secret(&p, sizeof(p));
 }
 
+void send_reply(NativeStation &station, const Wpa2Supplicant::Result &res) noexcept {
+    if (res.action == Wpa2Supplicant::Action::SendM2 ||
+        res.action == Wpa2Supplicant::Action::InstallPtkGtkAndSendM4 ||
+        res.action == Wpa2Supplicant::Action::InstallGtkAndSendG2) {
+        auto &p = station.pending_eapol;
+        erase_secret(&p, sizeof(p));
+        if (res.reply_len <= sizeof(p.frame)) {
+            p.active = true;
+            mem_copy(p.frame, res.reply, res.reply_len);
+            p.frame_len = res.reply_len;
+            p.action = res.action;
+            mem_copy(p.tk, res.tk, sizeof(p.tk));
+            mem_copy(p.gtk, res.gtk, sizeof(p.gtk));
+            mem_copy(p.rsc, res.rsc, sizeof(p.rsc));
+            p.gtk_index = res.gtk_index;
+            p.have_gtk = res.have_gtk;
+            p.attempts = 0;
+            flush_pending_eapol(station);
+        }
+    } else if (res.action == Wpa2Supplicant::Action::MicMismatch) {
+        klog("[pectin:wifi] native WPA2 EAPOL MIC mismatch (wrong password?)\n");
+    }
+}
+
+// The router drops message 2 unless it repeats the RSN element of the association request bit for bit. In the
+// first request after the firmware starts, the firmware sets its own capabilities, so read back what it sent.
+void confirm_assoc_rsn(NativeStation &station) noexcept {
+    uint8_t rsn[kRsnIeMax], rsnxe[kRsnxeMax];
+    unsigned rsnxe_bytes = 0;
+    const unsigned rsn_bytes = station.radio.association_rsn(rsn, rsnxe, rsnxe_bytes);
+    if (!rsn_bytes) {
+        klog("[pectin:wifi] native WPA2 association RSNE unavailable\n");
+        return;
+    }
+    Wpa2Supplicant::Result res{};
+    station.wpa2.set_assoc_rsn({rsn, rsn_bytes}, res);
+    send_reply(station, res);
+    erase_secret(&res, sizeof(res));
+}
+
 void receive_frame(void *context, ByteView frame) noexcept {
     auto &station = *static_cast<NativeStation *>(context);
     auto &endpoint = station.endpoint;
@@ -201,27 +241,7 @@ void receive_frame(void *context, ByteView frame) noexcept {
     if (is_eapol && station.wpa2.armed()) {
         Wpa2Supplicant::Result res{};
         station.wpa2.process_eapol(frame, pectin::aes::aes128_decrypt_block, res);
-        if (res.action == Wpa2Supplicant::Action::SendM2 ||
-            res.action == Wpa2Supplicant::Action::InstallPtkGtkAndSendM4 ||
-            res.action == Wpa2Supplicant::Action::InstallGtkAndSendG2) {
-            auto &p = station.pending_eapol;
-            erase_secret(&p, sizeof(p));
-            if (res.reply_len <= sizeof(p.frame)) {
-                p.active = true;
-                mem_copy(p.frame, res.reply, res.reply_len);
-                p.frame_len = res.reply_len;
-                p.action = res.action;
-                mem_copy(p.tk, res.tk, sizeof(p.tk));
-                mem_copy(p.gtk, res.gtk, sizeof(p.gtk));
-                mem_copy(p.rsc, res.rsc, sizeof(p.rsc));
-                p.gtk_index = res.gtk_index;
-                p.have_gtk = res.have_gtk;
-                p.attempts = 0;
-                flush_pending_eapol(station);
-            }
-        } else if (res.action == Wpa2Supplicant::Action::MicMismatch) {
-            klog("[pectin:wifi] native WPA2 EAPOL MIC mismatch (wrong password?)\n");
-        }
+        send_reply(station, res);
         erase_secret(&res, sizeof(res));
         return;
     }
@@ -526,8 +546,7 @@ void service_join(NativeStation &station, ControlLink::Station &prev_state) noex
         kpi_IOLockLock(endpoint.lock);
         mem_copy(active_mac, endpoint.radio_address, sizeof(active_mac));
         kpi_IOLockUnlock(endpoint.lock);
-        (void)station.wpa2.arm(pmk, selected.bssid, active_mac,
-                               station.radio.last_assoc_rsn(), now_usec());
+        (void)station.wpa2.arm(pmk, selected.bssid, active_mac, {}, now_usec());
     }
     erase_secret(pmk, sizeof(pmk));
     if (!submitted) {
@@ -587,6 +606,7 @@ void service_station_state(NativeStation &station, ControlLink::Station &prev_st
     uint8_t bssid[6];
     mem_copy(bssid, station.radio.bssid(), 6);
     if (cur == ControlLink::Station::Associated) {
+        if (station.wpa2.armed()) confirm_assoc_rsn(station);
         int16_t noise = 0;
         const bool got_noise = station.radio.read_noise(noise);
         const bool host_rsn = !station.radio.fw_supplicant();
